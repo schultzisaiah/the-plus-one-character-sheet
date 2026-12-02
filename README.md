@@ -34,7 +34,7 @@ flowchart LR
 
 **Spellcasters get their whole class spell list**, the same list as D&D Beyond's Manage Spells, not just the spells they've chosen. The extra spells and cantrips come in unchecked, so changing your spells is just a click on each Prep star. (If you set up the bookmark before this was added, drag it to your bookmarks bar again to get the new version.)
 
-Leveled up? Import again. It asks before replacing the existing sheet, and replacing it overwrites any edits you made to that character here.
+Leveled up? Import again. The new import is added as a separate copy next to your existing sheet, so your edits are never overwritten. Copy over what you want to keep, then delete the copy you no longer need.
 
 <br clear="right">
 
