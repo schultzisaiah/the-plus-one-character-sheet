@@ -875,10 +875,11 @@ body.row-dragging .rt-ins, body.row-dragging .rt-del { visibility: hidden !impor
 <dialog id="dlgExport" aria-labelledby="exT">
   <div class="dlg">
     <h2 id="exT">Export this sheet</h2>
-    <p>Save a copy of the sheet, including your edits. You can import it into The +1 Character Sheet on another computer.</p>
+    <p>Save a copy of the sheet, including your edits, or every sheet in this browser at once. You can import it into The +1 Character Sheet on another computer.</p>
     <div class="row">
       <button class="btn primary" id="bExCopy">Copy sheet JSON</button>
       <button class="btn" id="bExDl">Download .json</button>
+      <button class="btn" id="bExAll" title="One file with every sheet saved in this browser. Import it to restore them all.">Download all sheets</button>
       <span class="grow"></span>
       <button class="btn" id="bCloseEx">Close</button>
     </div>
@@ -2348,6 +2349,12 @@ const SheetFrames = (() => {
     try { j = JSON.parse(txt.trim()); } catch { msgEl.textContent = 'That is not valid JSON. Run the bookmarklet on your character page again, then paste.'; msgEl.className = 'msg err'; return false; }
     try {
       if (j.v === 1 && j.abilities) { importModel(sanitizeModel(j), 'Opened'); }
+      else if (j.v === 1 && Array.isArray(j.sheets)) {   // an "all sheets" backup: add each one (as a copy if it's already here)
+        const ok = j.sheets.filter(x => x && x.v === 1 && x.abilities);
+        if (!ok.length) throw new Error('That file has no sheets in it.');
+        ok.forEach(x => importModel(sanitizeModel(x), 'Opened'));
+        toast(`Opened ${ok.length} sheet${ok.length > 1 ? 's' : ''}`);
+      }
       else {
         importModel(P.parse(j), 'Imported');
       }
@@ -2503,7 +2510,8 @@ const SheetFrames = (() => {
     $('#bExCopy').onclick = () => copy(JSON.stringify(M), 'Sheet JSON copied', $('#fallback'));
     $('#bExDl').onclick = () => download((M.name || 'character').replace(/[^\w-]+/g, '_') + '.sheet.json', JSON.stringify(M, null, 1));
     $('#bPrint').onclick = () => { $$('.page').forEach(p => p.style.setProperty('--z', 1)); fitAll(); window.print(); };
-    if (framed) { $('#bPrint').hidden = true; $('#bExDl').hidden = true; $('#printNote').hidden = false; }
+    $('#bExAll').onclick = () => { const all = Object.values(lib); if (!all.length) { toast('No saved sheets to export yet'); return; } download('all-sheets-' + new Date().toISOString().slice(0, 10) + '.sheets.json', JSON.stringify({ v: 1, sheets: all }, null, 1)); };
+    if (framed) { $('#bPrint').hidden = true; $('#bExDl').hidden = true; $('#bExAll').hidden = true; $('#printNote').hidden = false; }
     $('#bLock').onclick = () => { prefs.locked = !prefs.locked; store.set('cs.prefs', prefs); applyLock(); };
     $('#bRef').setAttribute('aria-pressed', !!prefs.ref);
     $('#bAvatar').onclick = () => { if (!M) return; M.showAvatar = !M.showAvatar; save(); render(); toast(M.showAvatar ? 'Portrait shown' : 'Portrait hidden for this character'); };
