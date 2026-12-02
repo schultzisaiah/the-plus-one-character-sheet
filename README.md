@@ -80,6 +80,21 @@ Copying and pasting keeps the trackers.
 
 <br clear="right">
 
+## Shorten features for play
+
+Class Features, Species Traits and Feats start with D&D Beyond's full wording, which is a lot to fit on page 1. Each of those boxes has two buttons in its title:
+
+- **Shorten** (the lines-and-star icon) condenses every entry into a quick reminder for the table, like `BA: teleport 30 ft. to an unoccupied space you can see.` The full text stays on the reference pages.
+- **Restore** (the curved arrow) puts D&D Beyond's original text back.
+
+Both ask before replacing the box, and both keep your use-tracker marks.
+
+**Shortening works best in desktop Google Chrome (version 148 or newer).** There, Shorten uses Chrome's built-in AI to rewrite each entry the way a player would jot it down, and shows you every result to review before anything changes. The AI runs entirely on your computer: nothing is sent anywhere, and there's no account or key. The first time, Chrome downloads its model (a few GB; Chrome needs about 22 GB free and a reasonably modern computer).
+
+In other browsers, on phones, or on computers Chrome's AI doesn't support, Shorten uses built-in shortening rules instead: instant and dependable, but more literal.
+
+Curious what the AI was asked and what it answered? Open the browser console (View → Developer → JavaScript Console): every step of every Shorten is logged there.
+
 ## Printing
 
 Turn pages on or off to print exactly what you need:

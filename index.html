@@ -238,6 +238,24 @@ dialog::backdrop { background: rgba(10,10,14,.5) }
 .dlg .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center }
 .dlg .msg { font-weight: 600; min-height: 1.3em }
 .dlg .msg.err { color: var(--focus) }
+.dlg .grow { flex: 1 }
+.dlg .tip { font-size: 13.5px; padding: 9px 12px; border-left: 3px solid var(--focus); background: rgba(255,255,255,.05); border-radius: 0 6px 6px 0 }
+#dlgShort { width: min(780px, calc(100vw - 32px)) }
+.sh-prog { display: flex; flex-direction: column; gap: 6px }
+.sh-prog .track { height: 6px; background: var(--btn-line); border-radius: 3px; overflow: hidden }
+.sh-prog .track i { display: block; height: 100%; width: 0; background: var(--focus); transition: width .25s }
+.sh-prog span { font-size: 13px; opacity: .8 }
+.sh-list { list-style: none; margin: 0; padding: 0; max-height: 50vh; overflow: auto; border-top: 1px solid var(--bar-line) }
+.sh-list:empty { display: none }
+.sh-list li { padding: 9px 2px; border-bottom: 1px solid var(--bar-line); font-size: 14px; line-height: 1.4 }
+.sh-list label { display: flex; gap: 9px; align-items: flex-start; cursor: pointer }
+.sh-list input { margin-top: 3px; accent-color: var(--focus) }
+.sh-list .note { margin: 3px 0 0 24px; font-size: 12.5px; opacity: .7 }
+.sh-list .warn { margin: 3px 0 0 24px; font-size: 12.5px; color: var(--focus); font-weight: 600 }
+.sh-list .wait { opacity: .5; font-style: italic }
+.sh-list .which { font: 600 10.5px var(--f-ui); font-style: normal; letter-spacing: .04em; text-transform: uppercase; opacity: .55; margin-left: 4px; white-space: nowrap }
+.sh-list .orig { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; cursor: pointer }
+.sh-list .orig.open { display: block }
 .dlg code { font-size: 12px; background: var(--bar); padding: 1px 4px; border-radius: 4px }
 .toast { position: fixed; left: 50%; bottom: calc(18px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); background: var(--desk-fg); color: var(--desk); padding: 9px 16px; border-radius: 8px; font-weight: 600; z-index: 20; opacity: 0; transition: opacity .2s; pointer-events: none }
 .toast.show { opacity: 1 }
@@ -896,10 +914,21 @@ body.row-dragging .rt-ins, body.row-dragging .rt-del { visibility: hidden !impor
   </div>
 </dialog>
 
+<dialog id="dlgShort" aria-labelledby="shT">
+  <div class="dlg">
+    <h2 id="shT"></h2>
+    <p id="shIntro"></p>
+    <div class="sh-prog" id="shProg" hidden><div class="track"><i></i></div><span></span></div>
+    <ol class="sh-list" id="shList"></ol>
+    <div class="row"><button class="btn primary" id="bShGo"></button><button class="btn" id="bShAlt"></button><span class="grow"></span><button class="btn" id="bShCancel">Cancel</button></div>
+  </div>
+</dialog>
+
 <dialog id="dlgConfirm" aria-labelledby="cfT">
   <div class="dlg">
     <h2 id="cfT"></h2>
     <p id="cfMsg"></p>
+    <p id="cfTip" class="tip" hidden></p>
     <div class="row"><button class="btn primary" id="bCfYes"></button><button class="btn" id="bCfNo" autofocus>Cancel</button></div>
   </div>
 </dialog>
@@ -964,7 +993,7 @@ const DDBParse = (() => {
     [/\[(\w+)\]([^[]*)\[\/\1\]/g, '$2'],   // D&D Beyond markup like [wprop]Light[/wprop]
     [/\s*(?:—|\?) times per (?:Long|Short) Rest/g, ''],   // a use count we couldn't work out (the tracker shows it)
     // sentences that only matter when building or leveling the character, and flavor text
-    [/(?:^|(?<=[.!?:] ))[^.!?]*?\b(?:When(?:ever)? you gain (?:a|a new) level|You can take this feat more than once|If an? \w+ has a prerequisite|See chapter \d+|You have learned to (?:cast|channel)|The information below details|Through occult ceremony|The entity is a voice|You have unearthed|You have dedicated yourself to one of)[^.!?]*[.!?]\s*/g, ''],
+    [/(?:^|(?<=[.!?:] ))[^.!?]*?\b(?:When(?:ever)? you gain (?:a|an|a new) (?:\w+ )?level|You can take this feat more than once|If an? \w+ has a prerequisite|See chapter \d+|You have learned to (?:cast|channel)|The information below details|Through occult ceremony|The entity is a voice|You have unearthed|You have dedicated yourself to one of)[^.!?]*[.!?]\s*/g, ''],
     [/\bSpell Slots\. /g, ''],
     [/\bWhen you choose your [\w ]+?, and at character levels (\d+) and (\d+), you learn a spell as shown on the table\. You always have that spell prepared\./g, 'Learn a table spell at character level 1, $1 & $2; always prepared.'],
     [/\bChoose an? (\w+) from the [\w ]+ table\. You gain the level 1 benefit of that \1\./g, 'Gain its level 1 benefit.'],
@@ -1770,8 +1799,8 @@ const SheetFrames = (() => {
     return n.replace(/\(([^()]+)\)$/, (_, l) => '(' + [...new Set(l.split(/,\s*/))].join(', ') + ')');
   };
   // a page-1 box: short = shortened for play, or D&D Beyond's original summaries; `keep` carries over use-tracker marks by name
-  function featHtml(list, short = true, keep = {}) {
-    const txt = x => short ? P.brief(x.bare ?? x.text) : String(x.text || '');
+  function featHtml(list, short = true, keep = {}, pick = null) {
+    const txt = x => pick?.has(x) ? pick.get(x) : short ? P.brief(x.bare ?? x.text) : String(x.text || '');
     const ch = (x, name) => chip(x.uses && keep[name] ? { ...x.uses, ...keep[name] } : x.uses);
     return (list || []).filter(f => !refOnly(f)).map(f => {
       const name = cleanName(f.name), t = txt(f);
@@ -1792,8 +1821,172 @@ const SheetFrames = (() => {
   // drawn in the sheet's line style; the star is the same shape as the use trackers
   const ICON_SHORTEN = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2.5 5h12M2.5 9.5h8M2.5 14h5"/><path class="fill" d="M14.6 8.8Q15.3 12.7 19.2 13.4Q15.3 14.1 14.6 18Q13.9 14.1 10 13.4Q13.9 12.7 14.6 8.8Z"/></svg>';
   const ICON_RESTORE = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4.2 7.6A6.4 6.4 0 1 1 3.6 11.4"/><path d="M3.6 3.9v3.9h3.9"/></svg>';
+  // ---- Shorten with Chrome's on-device AI (Prompt API), when this browser has it. Nothing leaves the device.
+  // Each entry is first cleaned up by the quick rules (no flavor, level-up or app text, no unworked-out counts),
+  // then shortened by the model, then checked: any number or dice in the result must also be in the original.
+  // The user reviews every result before the box changes; unticked entries use the quick-rules version.
+  const AI_LANG = { expectedInputs: [{ type: 'text', languages: ['en'] }], expectedOutputs: [{ type: 'text', languages: ['en'] }] };
+  const AI_SYSTEM = `You shorten entries for the front page of a D&D character sheet. The full rules text is printed on a later page, so this is only a quick reminder for use during play.
+Rules:
+- Keep every number, die, range, duration, save, condition and usage limit exactly as given. Never add rules, numbers or effects that are not in the text.
+- Drop flavor, background and anything only relevant when building or leveling the character.
+- Drop any instructions about using the D&D Beyond website or app.
+- Use abbreviations: BA (Bonus Action), LR/SR (Long/Short Rest), Adv./Disadv., STR/DEX/CON/INT/WIS/CHA, PB, HP, AC, ft., min, hr, 1/turn, 2/LR.
+- Write terse fragments joined with ":" and ";" rather than full sentences.
+Reply with only the shortened text on one line. Do not repeat the entry's name.`;
+  // style examples, from a real party's hand-shortened sheets: [name, original text, shortened]. They're chosen to
+  // cover different kinds of entry, and each one still needs real shortening after the quick rules, so the
+  // model learns to condense rather than to copy its input.
+  const AI_EXAMPLES = [
+    ['Topple (Maul)', 'If you hit a creature with this weapon, you can force it to make a Constitution saving throw (DC 8 + the ability modifier used for the attack + your Proficiency Bonus). On a failed save, it has the Prone condition.', 'On hit: CON save (DC 8 + attack mod + PB) or Prone.'],
+    ['Lucky', 'You have 2 Luck Points that you can spend on the benefits below. You regain expended Luck Points after a Long Rest. When you roll a d20 for a D20 Test, you can spend 1 Luck Point to give yourself Advantage on the roll. When a creature rolls a d20 for an attack roll against you, you can spend 1 Luck Point to impose Disadvantage on that roll.', '2 Luck Points; regain on LR. Spend 1: Adv. on your D20 Test, or Disadv. on an attack roll vs. you.'],
+    ['Tavern Brawler', 'When you hit with your Unarmed Strike and deal damage, you can deal 1d4+1 Bludgeoning damage instead of the normal damage of an Unarmed Strike. Whenever you roll a damage die for your Unarmed Strike, you can reroll the die if it rolls a 1, and you must use the new roll. You have proficiency with improvised weapons. When you hit a creature with an Unarmed Strike, you can deal damage to the target and also push it 5 ft. away from you. You can use this benefit only once per turn.', 'Unarmed Strike hit: 1d4+1 Bludgeoning. Reroll 1s on its damage dice (use new roll). Proficient with improvised weapons. Push: on Unarmed Strike hit, also push 5 ft. (1/turn).'],
+    ['Lay On Hands', 'You have a pool of healing power that replenishes when you finish a Long Rest. With that pool, you can restore a total of 5 HP. As a Bonus Action, you can touch a creature (which could be yourself) and restore a number of HP to that creature, up to the maximum amount remaining in the pool. You can also expend 5 HP from the pool of healing to remove the Poisoned condition from the creature; those points don’t also restore HP to the creature.', 'Pool: 5 HP (regain on LR). BA, touch a creature (or self): restore HP up to pool remaining. Or spend 5 to end Poisoned (no healing).'],
+    ['Trance', 'You don’t need to sleep, and magic can’t put you to sleep. You can finish a Long Rest in 4 hours if you spend those hours in a trancelike meditation, during which you retain consciousness.', 'No sleep needed; magic can’t make you sleep. LR = 4 hr of conscious trance.'],
+    ['Powerful Build', 'You have Advantage on any ability check you make to end the Grappled condition. You also count as one size larger when determining your carrying capacity.', 'Adv. on checks to end Grappled. Count as one size larger for carrying capacity.']
+  ];
+  const aiAsk = (name, text, parent) => `Entry: ${name}${parent ? ` (an option of ${parent})` : ''}\n${text}`;
+  let aiBase = null;
+  async function aiAvailability() {
+    if (!('LanguageModel' in self)) return 'none';
+    try { return await LanguageModel.availability(AI_LANG); } catch { return 'unavailable'; }
+  }
+  // call this straight from a click: Chrome needs that to start downloading its model
+  const aiInitial = () => [{ role: 'system', content: AI_SYSTEM }, ...AI_EXAMPLES.flatMap(([n, o, sh]) => [{ role: 'user', content: aiAsk(n, P.brief(o)) }, { role: 'assistant', content: sh }])];
+  const aiCreate = (signal, onProgress) => LanguageModel.create({
+    ...AI_LANG, signal,
+    initialPrompts: aiInitial(),
+    monitor(m) { m.addEventListener('downloadprogress', e => onProgress(e.loaded)); }
+  });
+  const aiClean = (out, name) => String(out || '').split('\n').map(l => l.trim()).filter(Boolean)[0]?.replace(/^\*+|\*+$/g, '').replace(new RegExp('^' + name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '[.:]\\s*', 'i'), '').trim() || '';
+  // numbers and dice in the shortened text that aren't in the original (number words count: "twice" = 2)
+  const NUM_WORDS = { once: 1, twice: 2, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, ten: 10, half: 2 };
+  const numbersIn = t => { const out = new Set(); String(t).replace(/\d+d\d+|\d+/g, n => out.add(n)); String(t).toLowerCase().replace(/\b(once|twice|one|two|three|four|five|six|ten|half)\b/g, w => out.add(String(NUM_WORDS[w]))); return out; };
+  const strayNumbers = (out, orig) => { const have = numbersIn(orig); have.add('1'); return [...numbersIn(out)].filter(n => !have.has(n) && !(/d/.test(n) && n.split('d').every(p => have.has(p)))); };
+  // every entry (and option) that appears in a page-1 box, in order
+  const boxItems = list => (list || []).filter(f => !refOnly(f)).flatMap(f => [[f, null], ...(f.subs || []).map(x => [x, f])]).map(([x, parent]) => ({
+    x, parent, name: cleanName(x.name), rules: P.brief(x.bare ?? x.text), orig: `${x.name} ${x.text || ''} ${x.bare || ''}`, ai: '', bad: [], use: false, state: 'wait'
+  }));
+  let shAbort = null;
+  const shSet = ({ title, intro, go, alt, onGo, onAlt }) => {
+    $('#shT').textContent = title; $('#shIntro').textContent = intro || ''; $('#shIntro').hidden = !intro;
+    const g = $('#bShGo'), a = $('#bShAlt');
+    g.hidden = !go; g.textContent = go || ''; g.disabled = false; g.onclick = onGo || null;
+    a.hidden = !alt; a.textContent = alt || ''; a.onclick = onAlt || null;
+  };
+  const shProgress = (f, text) => { const p = $('#shProg'); p.hidden = f == null; if (f != null) { p.querySelector('i').style.width = Math.round(f * 100) + '%'; p.querySelector('span').textContent = text; } };
+  function applyShort(k, pick) {
+    const [list, label] = PAGE1[k];
+    M[k] = featHtml(M[list], true, trackerMarks(M[k]), pick); markDirty(); render(); save(); toast(`${label} shortened`);
+  }
+  // an "are you sure?" dialog: title, message, confirm-button label, what to do on confirm
+  const confirmBox = (title, msg, yes, fn, tip = '') => { $('#cfT').textContent = title; $('#cfMsg').textContent = msg; $('#cfTip').textContent = tip; $('#cfTip').hidden = !tip; $('#bCfYes').textContent = yes; $('#bCfYes').onclick = () => { $('#dlgConfirm').close(); fn(); }; $('#dlgConfirm').showModal(); };
+  // why the quick rules are being used here, and how to get the better AI version
+  const AI_TIP = {
+    none: 'Tip: for better, more natural results, open this sheet in desktop Google Chrome (version 148 or newer). There, this button uses Chrome\'s built-in AI, which runs on your device, so nothing is sent anywhere. This browser doesn\'t have it, so the quick shortening rules are used: instant, but more literal.',
+    unavailable: 'Chrome\'s built-in AI, which gives better, more natural results, isn\'t available on this device, so the quick shortening rules are used: instant, but more literal. Chrome\'s AI needs desktop Chrome on Windows, macOS, Linux or a Chromebook Plus, about 22 GB of free disk space, and either a graphics card with more than 4 GB of memory or 16 GB of RAM.'
+  };
+  const quickRules = (k, tip = '') => {
+    const label = PAGE1[k][1];
+    confirmBox(`Shorten ${label}?`, `This replaces everything in the ${label} box with a short summary of each item, for quick reference during play. Any changes you made in this box will be lost. Use-tracker marks are kept, and the full text stays on the reference pages.`, 'Shorten', () => applyShort(k, null), tip);
+  };
+  async function shortenBox(k) {
+    const label = PAGE1[k][1], st = await aiAvailability();
+    if (st === 'available') return aiShorten(k, true);
+    if (st === 'downloadable' || st === 'downloading') {
+      $('#shList').innerHTML = ''; shProgress(null);
+      shSet({ title: `Shorten ${label} with on-device AI?`,
+        intro: (st === 'downloading' ? 'Chrome is already downloading its built-in AI model. ' : 'Chrome has a built-in AI model that can shorten these entries more naturally than the quick rules. It runs entirely on this device, so nothing is sent anywhere. Chrome downloads the model once and manages it itself; it takes a few GB and needs about 22 GB of free disk space. ') +
+          'You\'ll review every result before anything changes. Or use the quick rules: instant, but less polished.',
+        go: st === 'downloading' ? 'Continue' : 'Download & shorten', onGo: () => aiShorten(k),
+        alt: 'Use quick rules', onAlt: () => { $('#dlgShort').close(); quickRules(k); } });
+      $('#dlgShort').showModal(); return;
+    }
+    quickRules(k, st === 'none' ? AI_TIP.none : AI_TIP.unavailable);
+  }
+  function aiShorten(k, installed = false) {
+    const [list, label] = PAGE1[k], items = boxItems(M[list]);
+    shAbort?.abort(); const ac = shAbort = new AbortController();
+    // Chrome reports progress while loading an installed model too; after 100% it still needs a moment to get ready
+    const made = aiBase ? Promise.resolve(aiBase) : aiCreate(ac.signal, f => shProgress(f * .999,
+      installed || f >= 1 ? 'Getting Chrome\'s AI model ready…' : `Chrome is downloading its AI model… ${Math.round(f * 100)}%`));
+    const row = (it, i) => {
+      if (it.state === 'wait') return `<li data-i="${i}"><strong>${esc(it.name)}.</strong> <span class="wait">waiting…</span></li>`;
+      if (!it.rules) return `<li data-i="${i}"><strong>${esc(it.name)}.</strong><div class="note">${(it.x.subs || []).length ? 'Heading only: its options are listed below.' : 'Nothing play-relevant left, so it stays off page 1.'}</div></li>`;
+      if (!it.ai) return `<li data-i="${i}"><strong>${esc(it.name)}.</strong> ${esc(it.rules)}<div class="note">The AI couldn't shorten this one, so the quick-rules version above will be used.</div></li>`;
+      // the main line is exactly what will go in the box; the original is there to check it against
+      return `<li data-i="${i}"><label><input type="checkbox" ${it.use ? 'checked' : ''} aria-label="Use the AI version of ${esc(it.name)}"><span><strong>${esc(it.name)}.</strong> ${esc(it.use ? it.ai : it.rules)} <em class="which">${it.use ? 'AI' : 'quick rules'}</em></span></label>` +
+        (it.bad.length ? `<div class="warn">⚠ ${esc(it.bad.join(', '))} isn't in the original text${it.use ? '. Check it, or untick to use the quick rules.' : ', so the quick rules are used. Tick to use the AI version anyway.'}</div>` : '') +
+        `<div class="note orig" title="Click to show all">Original: ${esc(it.x.text || '')}</div></li>`;
+    };
+    const paint = i => { const li = $(`#shList li[data-i="${i}"]`); if (li) li.outerHTML = row(items[i], i); };
+    $('#shList').innerHTML = items.map(row).join('');
+    $('#shList').onchange = e => { const li = e.target.closest('li[data-i]'); if (li) { items[+li.dataset.i].use = e.target.checked; paint(+li.dataset.i); } };
+    $('#shList').onclick = e => { const o = e.target.closest('.orig'); if (o) o.classList.toggle('open'); };
+    shSet({ title: `Shorten ${label}`, intro: 'Chrome\'s on-device AI is shortening each entry. Nothing leaves this device.', go: 'Apply' });
+    $('#bShGo').disabled = true;
+    $('#bShGo').onclick = () => {
+      const pick = new Map(items.filter(it => it.use && it.ai).map(it => [it.x, it.ai]));
+      console.groupCollapsed(`[+1 Sheet] Applied to the ${label} box`);
+      items.filter(it => it.rules).forEach(it => console.log(`${it.name}: ${pick.has(it.x) ? 'AI version' : 'quick-rules version'}\n  ${pick.get(it.x) ?? it.rules}`));
+      console.groupEnd();
+      $('#dlgShort').close(); applyShort(k, pick);
+    };
+    shProgress(0, 'Getting Chrome\'s AI model ready…');
+    if (!$('#dlgShort').open) $('#dlgShort').showModal();
+    (async () => {
+      try { aiBase = await made; } catch (e) {
+        if (ac.signal.aborted) return;
+        shProgress(null); $('#shList').innerHTML = '';
+        shSet({ title: `Shorten ${label}`, intro: `Chrome's AI model couldn't start (${e.message || e}). You can use the quick rules instead.`, alt: 'Use quick rules', onAlt: () => { $('#dlgShort').close(); quickRules(k); } });
+        return;
+      }
+      // everything sent to and received from the model goes to the console, for anyone curious
+      // every step for every entry goes to the console, so anyone can see exactly what happened
+      console.groupCollapsed(`[+1 Sheet] AI shorten: ${label} (${items.length} ${items.length === 1 ? 'entry' : 'entries'})`);
+      console.log(`How this works: each entry's original text is first cleaned up by the quick rules, then sent to Chrome's on-device AI ` +
+        `along with the instructions and the ${AI_EXAMPLES.length} examples below (a fresh conversation per entry, so entries don't affect each other). ` +
+        `The AI output is tidied, then number-checked against the original. Entries the quick rules leave empty aren't sent. ` +
+        `The quick-rules version of each entry is the fallback. Nothing changes in the box until you press Apply.`);
+      console.groupCollapsed('Instructions given to the AI');
+      console.log(AI_SYSTEM);
+      console.groupEnd();
+      console.groupCollapsed(`Examples given to the AI (${AI_EXAMPLES.length})`);
+      AI_EXAMPLES.forEach(([n, o, sh]) => console.log(`${n}\n  Original text: ${o}\n  Example input (the original after the quick rules): ${P.brief(o)}\n  Example output (shown to the AI as the answer to copy): ${sh}`));
+      console.groupEnd();
+      for (let i = 0; i < items.length; i++) {
+        if (ac.signal.aborted) { console.log('Cancelled. Nothing was changed.'); console.groupEnd(); return; }
+        const it = items[i]; shProgress(i / items.length, `Shortening ${i + 1} of ${items.length}: ${it.name}`);
+        if (it.rules) {
+          let sess = null, err = null, raw = ''; const ask = aiAsk(it.name, it.rules, it.parent && cleanName(it.parent.name));
+          try { sess = await aiBase.clone({ signal: ac.signal }); raw = await sess.prompt(ask, { signal: ac.signal }); it.ai = aiClean(raw, it.name); }
+          catch (e) { if (ac.signal.aborted) { console.log('Cancelled. Nothing was changed.'); console.groupEnd(); return; } it.ai = ''; err = e; }
+          finally { try { sess?.destroy(); } catch {} }
+          it.bad = it.ai ? strayNumbers(it.ai, it.orig) : []; it.use = !!it.ai && !it.bad.length;
+          const found = it.ai ? [...numbersIn(it.ai)] : [];
+          console.groupCollapsed(`${it.name}: ${err ? 'AI failed, using quick rules' : it.bad.length ? 'number check failed, using quick rules' : 'using AI version'}`);
+          console.log(`1. Original text (from D&D Beyond):\n${it.x.text || '(none)'}`);
+          console.log(`2. Sent to the AI (the original after the quick rules; also the fallback if unticked):\n${ask}`);
+          if (err) console.log(`3. AI output: none. Error: ${err.message || err}`);
+          else {
+            console.log(`3. AI output, exactly as returned:\n${raw}`);
+            console.log(it.ai === raw.trim() ? '4. Tidying (first line only, entry name removed, ** marks removed): no change' : `4. After tidying (first line only, entry name removed, ** marks removed):\n${it.ai}`);
+            console.log(!found.length ? '5. Number check: the AI output has no numbers, so nothing to check.' :
+              `5. Number check: numbers in the AI output: ${found.join(', ')}. ` + (it.bad.length ? `NOT in the original text: ${it.bad.join(', ')}. This entry starts unticked.` : 'All of them appear in the original text. OK.'));
+          }
+          console.log(`Result: ${it.use ? 'AI version (ticked in the review window)' : 'quick-rules version (unticked in the review window): ' + it.rules}`);
+          console.groupEnd();
+        } else console.log(`${it.name}: skipped. Original text: "${it.x.text || ''}". After the quick rules nothing play-relevant was left, so it isn't sent to the AI${(it.x.subs || []).length ? ' (it stays as a heading for its options)' : ' and stays off page 1'}.`);
+        it.state = 'done'; paint(i);
+      }
+      console.groupEnd();
+      shProgress(1, 'Done.');
+      $('#shIntro').textContent = `Each line shows what will go in the box. Untick an entry to use the quick-rules version instead, and check against the original text beneath it. Applying replaces everything in the ${label} box, including any changes you made there. Use-tracker marks are kept, and ↺ restores the original text.`;
+      $('#bShGo').disabled = false;
+    })();
+  }
   const PAGE1 = { classFeaturesHtml: ['classFeatures', 'Class Features'], speciesHtml: ['speciesTraits', 'Species Traits'], featsHtml: ['feats', 'Feats'] };
-  const boxTools = k => (M?.[PAGE1[k][0]] || []).length ? `<span class="boxtools noprint"><button type="button" data-shorten="${k}" title="Shorten for play" aria-label="Shorten ${PAGE1[k][1]}">${ICON_SHORTEN}</button><button type="button" data-restore="${k}" title="Restore the original text" aria-label="Restore original ${PAGE1[k][1]}">${ICON_RESTORE}</button></span>` : '';
+  const boxTools = k => (M?.[PAGE1[k][0]] || []).length ? `<span class="boxtools noprint"><button type="button" data-shorten="${k}" title="Shorten for play. In desktop Chrome this uses Chrome's built-in AI for better results." aria-label="Shorten ${PAGE1[k][1]}">${ICON_SHORTEN}</button><button type="button" data-restore="${k}" title="Restore the original text" aria-label="Restore original ${PAGE1[k][1]}">${ICON_RESTORE}</button></span>` : '';
   // draw the stars inside every use-tracker chip from its data attributes
   function paintChips(root) {
     root.querySelectorAll('span.uses').forEach(c => {
@@ -2686,17 +2879,18 @@ const SheetFrames = (() => {
     $('#bRef').onclick = () => { prefs.ref = !prefs.ref; store.set('cs.prefs', prefs); $('#bRef').setAttribute('aria-pressed', prefs.ref); render(); };
     $('#pick').onchange = e => open(e.target.value);
     // page-1 box buttons: shorten for play, or restore the original text (both ask first: they replace the box, hand edits included)
-    const confirmBox = (title, msg, yes, fn) => { $('#cfT').textContent = title; $('#cfMsg').textContent = msg; $('#bCfYes').textContent = yes; $('#bCfYes').onclick = () => { $('#dlgConfirm').close(); fn(); }; $('#dlgConfirm').showModal(); };
     $('#bCfNo').onclick = () => $('#dlgConfirm').close();
+    $('#bShCancel').onclick = () => $('#dlgShort').close();
+    $('#dlgShort').addEventListener('close', () => { shAbort?.abort(); shAbort = null; });
     $('#desk').addEventListener('click', e => {
       const b = e.target.closest('[data-shorten], [data-restore]'); if (!b || prefs.locked || !M) return;
-      const k = b.dataset.shorten || b.dataset.restore, short = !!b.dataset.shorten, [list, label] = PAGE1[k];
-      confirmBox(short ? `Shorten ${label}?` : `Restore the original ${label}?`,
-        (short ? `This replaces everything in the ${label} box with a short summary of each item, for quick reference during play.`
-               : `This replaces everything in the ${label} box with the original text from D&D Beyond.`) +
-        ' Any changes you made in this box will be lost. Use-tracker marks are kept, and the full text stays on the reference pages.',
-        short ? 'Shorten' : 'Restore original',
-        () => { M[k] = featHtml(M[list], short, trackerMarks(M[k])); markDirty(); render(); save(); toast(short ? `${label} shortened` : `${label} restored to the original text`); });
+      const k = b.dataset.shorten || b.dataset.restore, [list, label] = PAGE1[k];
+      // never fail silently: if anything goes wrong, say so in the console and fall back to the quick rules
+      if (b.dataset.shorten) { shortenBox(k).catch(err => { console.error('[+1 Sheet] Shorten failed, using the quick rules instead:', err); quickRules(k); }); return; }
+      confirmBox(`Restore the original ${label}?`,
+        `This replaces everything in the ${label} box with the original text from D&D Beyond. Any changes you made in this box will be lost. Use-tracker marks are kept, and the full text stays on the reference pages.`,
+        'Restore original',
+        () => { M[k] = featHtml(M[list], false, trackerMarks(M[k])); markDirty(); render(); save(); toast(`${label} restored to the original text`); });
     });
     $('#bDelete').onclick = () => { $('#delName').textContent = M.name || 'this sheet'; $('#dlgDelete').showModal(); };
     $('#bDelNo').onclick = () => $('#dlgDelete').close();
