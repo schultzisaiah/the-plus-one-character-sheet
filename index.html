@@ -1006,10 +1006,11 @@ const DDBParse = (() => {
       if (round && round.startsWith('max:')) n = Math.min(n, +round.slice(4));
       return fmt === 'signed' ? sgn(n) : String(n);
     });
+    const noHeads = h => String(h || '').replace(/<(em|strong)>\s*<(em|strong)>[^<]{1,40}<\/\2>\s*<\/\1>\s*/g, '').replace(/(^|<p>)\s*<(strong|em)>[^<]{1,40}\.<\/\2>\s*/g, '$1');
     const summary = (def, lvl) => {
-      let s = resolve(htmlToText(def.snippet), lvl);
+      let s = resolve(htmlToText(noHeads(def.snippet)), lvl);
       if (!s) {
-        s = resolve(htmlToText(def.description), lvl);
+        s = resolve(htmlToText(noHeads(def.description)), lvl);
         if (s.length > 240) { const cut = s.slice(0, 240); const dot = cut.lastIndexOf('. '); s = (dot > 80 ? cut.slice(0, dot + 1) : cut.replace(/\s\S*$/, '') + '…'); s = s.replace(/([.!?])\s+(?:[A-Z][\w'’-]*\s?){1,3}\.$/, '$1'); }  // drop a sub-heading ("Cantrips.") caught at the cut
       }
       return brief(s);
@@ -1019,33 +1020,66 @@ const DDBParse = (() => {
     const BRIEF = [
       // D&D Beyond app instructions
       [/[^.]*\b(?:click(?:ing)?|drop[- ]?down|toggle|deselect|D&D Beyond|character sheet)\b[^.]*\.?/gi, ''],
+      [/\[(\w+)\]([^[]*)\[\/\1\]/g, '$2'],   // D&D Beyond markup like [wprop]Light[/wprop]
+      [/\s*(?:—|\?) times per (?:Long|Short) Rest/g, ''],   // a use count we couldn't work out (the tracker shows it)
+      // sentences that only matter when building or leveling the character, and flavor text
+      [/(?:^|(?<=[.!?:] ))[^.!?]*?\b(?:When(?:ever)? you gain (?:a|a new) level|You can take this feat more than once|If an? \w+ has a prerequisite|See chapter \d+|You have learned to (?:cast|channel)|The information below details|Through occult ceremony|The entity is a voice|You have unearthed|You have dedicated yourself to one of)[^.!?]*[.!?]\s*/g, ''],
+      [/\bSpell Slots\. /g, ''],
+      [/\bWhen you choose your [\w ]+?, and at character levels (\d+) and (\d+), you learn a spell as shown on the table\. You always have that spell prepared\./g, 'Learn a table spell at character level 1, $1 & $2; always prepared.'],
+      [/\bChoose an? (\w+) from the [\w ]+ table\. You gain the level 1 benefit of that \1\./g, 'Gain its level 1 benefit.'],
+      [/,? and you gain the spells outlined in the [\w ]+ table/g, '; gain its table spells'], [/\bYou gain the spells outlined in the [\w ]+ table/g, 'Gain its table spells'],
+      [/\bYou have a pool of healing power that replenishes when you finish a Long Rest\. With that pool, you can restore a total of (\d+) (?:Hit Points|HP)\./g, 'Pool: $1 HP (regain on LR).'],
+      [/\btouch a creature \(which could be yourself\) and restore a number of (?:Hit Points|HP) to that creature, up to the maximum amount remaining in the pool/g, 'touch a creature (or self), restore HP from the pool'],
+      [/\bYou can also expend 5 (?:Hit Points|HP) from the pool of healing to remove the Poisoned condition from the creature; those points don’t also restore (?:Hit Points|HP) to the creature\./g, 'Or spend 5 to end Poisoned (no healing).'],
+      [/\bYou always have (.+?) prepared and can cast it without expending a spell slot/g, '$1 always prepared; cast it without a slot'], [/\bwithout expending a spell slot\b/g, 'without a slot'],
+      [/,? and (?:you can )?only use it once per turn/g, '. 1/turn'],
+      [/\s*(?:You can )?[Uu]se this (?:trait|feature) \d+ times(?: per (?:[Ll]ong|[Ss]hort) [Rr]est)?(?:,? and you regain all (?:expended )?uses (?:after|when you finish) a (?:Short or Long Rest|Long Rest|Short Rest))?\.?/g, ''],
+      [/^(?:You can )?[Tt]ake the (.+?) action as a [Bb]onus [Aa]ction on each of your turns\./g, 'BA: $1.'],
+      [/\bthe ability modifier used for the attack\b/g, 'attack mod'],
+      [/\b(?:you can )?deal an extra (\+?\d+(?:d\d+)?) damage\b/g, (_, n) => (n[0] === '+' ? n : '+' + n) + ' damage'],
+      [/^When you damage a creature whose size is larger than (?:you|yours) with an attack or a spell, /, 'Damage a larger creature (attack or spell): '],
+      [/\bThe (\w+) Features table shows how many spell slots you have to cast your level 1\+ spells\./g, 'Slots per $1 table.'],
+      [/\bYou regain all expended (?:spell )?slots when you finish a Long Rest\b/g, 'Regain all on LR'],
+      [/\bYou regain (?:all )?expended ([\w ]+?) (?:when you finish|after) a Long Rest\b/g, 'Regain $1 on LR'],
+      [/^You have Darkvision with a range of (\d+ ft\.)$/, '$1'], [/^You can see in dim light within (\d+ ft\.) of you\b.*$/, '$1'],
+      [/\b(?:You have )?[Rr]esistance to ([\w &,]+?) damage\b/g, 'Resist $1'],
+      [/\bYou know one extra cantrip from the (\w+) spell list\b/g, '+1 $1 cantrip'], [/\bYou (?:also )?(?:gain|have) a \+(\d+) bonus to (?:your )?/g, '+$1 to '],
+      [/\bYou know the (\w[\w ]*?) cantrip and (Strength|Dexterity|Constitution|Intelligence|Wisdom|Charisma) is your spellcasting ability for it\b/g, (_, c, a) => `Know ${c} cantrip (${ABBR[a]})`],
+      [/\bYou know the (\w[\w ]*?) cantrip\b/g, 'Know $1 cantrip'],
+      [/\bIf you hit a creature with this weapon and deal damage to (?:the creature|it),? /g, 'Hit + damage: '], [/\bIf you hit a creature with this weapon,? /g, 'On hit: '],
+      [/\bthat creature\b/g, 'the target'], [/\byou can force it to make an? /g, ''], [/\bOn a failed save, it has the (\w+) condition\b/g, 'Fail: $1'],
+      [/\b(has|have) the (\w+) condition\b/g, (_, v, c) => (v === 'has' ? 'is ' : 'are ') + c],
+      [/\b(?:saving throws?|saves?) you make to avoid or end\b/gi, 'saves to avoid/end'], [/ on yourself\b/g, ''],
+      [/ that you can spend on the benefits below/g, ''], [/ using one of the options below/g, ''],
+      [/\bbefore the start of your next turn\b/g, 'before your next turn'],
       // common rules phrases
       [/\b(?:while )?you(?: are|’re|'re)? (?:not wearing|wearing no|aren[’']t wearing) (?:any )?armor (?:and|or) (?:not )?(?:using|wielding) a [Ss]hield\b/g, 'no armor/shield'],
       [/\bwhile not wearing armor and not using a shield\b/gi, 'no armor/shield'],
       [/\ba number of times equal to your Proficiency Bonus\b/g, 'PB times'],
       [/\b(?:Once|one time) per (Long|Short) Rest\b/g, (_, r) => '1/' + r[0] + 'R'],
       [/\b(\d+) times per (Long|Short) Rest\b/g, (_, n, r) => n + '/' + r[0] + 'R'],
-      [/\bShort or Long Rest\b/g, 'SR or LR'], [/\bLong Rest\b/g, 'LR'], [/\bShort Rest\b/g, 'SR'],
-      [/(^|[.:] )As a Bonus Action,? (?:you (?:can )?)?/g, (_, p) => p + 'BA: '], [/ as a Bonus Action,? you can /g, ', BA: '], [/\bBonus Action\b/gi, 'BA'],
+      [/\bShort or Long Rest\b/g, 'SR or LR'], [/\b[Ll]ong [Rr]est\b/g, 'LR'], [/\b[Ss]hort [Rr]est\b/g, 'SR'],
+      [/(^|[.:] )As a Bonus Action,? (?:you (?:can )?)?(?:take the (\w+) action\b)?/g, (_, p, a) => p + 'BA: ' + (a || '')], [/ as a Bonus Action,? you can /g, ', BA: '], [/\bBonus Action\b/gi, 'BA'],
       [/(^|[.:] )As a Reaction,? (?:you (?:can )?)?/g, (_, p) => p + 'Reaction: '],
-      [/(^|[.:] )As a Magic action,? (?:you (?:can )?)?/g, (_, p) => p + 'Magic action: '],
+      [/(^|[.:] )As a Magic action,? (?:you (?:can )?)?/g, (_, p) => p + 'Magic action: '], [/ as a Magic action,? (?:you (?:can )?)?/g, ', Magic action: '],
       [/\bincrease one (?:score|of these scores) by 2 and (?:a different|another) (?:one|score) by 1,? or increase (?:three scores|all three) by 1\b/gi, '+2/+1 or +1/+1/+1'],
       [/\bThe \w+ Background allows you to choose between ([^.]+)\. /g, '$1: '], [/\.? ?None of these increases can raise a score above 20\./g, ' (max 20).'],
       [/\bIncrease one (?:of these scores|score) by 2 and a different (?:one|score) by 1\b/g, '+2 to one, +1 to another'],
       [/(?:You can )?[Uu]se this (?:benefit|feature|trait) only once per turn/g, '1/turn'],
       [/\bany ability check you make to\b/g, 'ability checks to'], [/\bwhen determining your carrying capacity/g, 'for carrying capacity'],
       [/\byour AC equals\b/g, 'AC ='], [/ in place of the normal damage/g, ''],
-      [/\bProficiency Bonus\b/g, 'PB'], [/\bArmor Class\b/g, 'AC'], [/\b[Tt]emporary [Hh]it [Pp]oints\b/g, 'Temp HP'], [/\b[Hh]it [Pp]oints\b/g, 'HP'],
+      [/\bProficiency Bonus\b/g, 'PB'], [/\bArmor Class\b/g, 'AC'], [/\b[Tt]emporary (?:[Hh]it [Pp]oints|HP)\b/g, 'Temp HP'], [/\b[Hh]it [Pp]oints\b/g, 'HP'],
       [/\b(Strength|Dexterity|Constitution|Intelligence|Wisdom|Charisma)\b/g, a => ABBR[a]],
       [/\b(STR|DEX|CON|INT|WIS|CHA) modifier\b/g, '$1'], [/\b[Ss]aving [Tt]hrows?\b/g, m => m[0] + 'ave' + (/s$/.test(m) ? 's' : '')],
-      [/\bDisadvantage\b/g, 'Disadv.'], [/\bAdvantage\b/g, 'Adv.'],
+      [/\b[Dd]isadvantage\b/g, 'Disadv.'], [/\b[Aa]dvantage\b/g, 'Adv.'],
       [/\b(\d+) (?:feet|foot)\b/g, '$1 ft.'], [/\b(\d+) minutes?\b/g, '$1 min'], [/\b(\d+) hours?\b/g, '$1 hr'],
       [/\buntil the start of your next turn\b/g, 'until your next turn'], [/\s*\(no action required\)/g, ''],
       [/ instead of the normal damage(?: of (?:an|your) Unarmed Strike)?/g, ''], [/\bmagically /g, ''], [/\bWhenever you\b/g, 'When you'],
       // filler at the start of a sentence: "You have Adv. on…" → "Adv. on…", "You can use…" → "Use…"
       [/(^|[.:] )You (?:have|gain) (Adv\.|Disadv\.|Resistance|Immunity|proficiency)/g, (_, p, w) => p + w[0].toUpperCase() + w.slice(1)],
-      [/(^|[.:] )You can (\w)/g, (_, p, c) => p + c.toUpperCase()], [/(,| and) you (?:can|must) /g, '$1 '], [/\bthe (\w+) condition\b/g, '$1'],
-      [/ \./g, '.'], [/\s{2,}/g, ' ']
+      [/(^|[.:] )You can (\w)/g, (_, p, c) => p + c.toUpperCase()], [/(,| and) you (?:can|must) /g, '$1 '], [/\bthe (\w+) condition\b/gi, (_, c) => c[0].toUpperCase() + c.slice(1)],
+      [/(^|: )the target\b/g, '$1target'], [/(^|\. )You have (\d+) /g, '$1$2 '],
+      [/\b(Adv|Disadv|ft|min|hr)\.\./g, '$1.'], [/ \./g, '.'], [/\s{2,}/g, ' ']
     ];
     function brief(s) {
       s = BRIEF.reduce((t, [re, to]) => t.replace(re, to), String(s || '')).trim();
@@ -1154,7 +1188,7 @@ const DDBParse = (() => {
       const mm = String(m.friendlySubtypeName || '').match(/^(\w+)\s*\(([^,)]+)/);
       const name = mm ? mm[1] : String(m.subType || '').split('-')[0].replace(/^\w/, c => c.toUpperCase());
       if (!MASTERY[name]) return;
-      (known.get(name) || known.set(name, new Set()).get(name)).add(mm ? mm[2].trim() : '');
+      (known.get(name) || known.set(name, new Set()).get(name)).add(mm ? mm[2].replace(/\s*\(.*$/, '').trim() : '');
     });
     const masteryDesc = {}; // prefer D&D Beyond's own wording when an item carries it
     inv.forEach(i => (i.definition.properties || []).forEach(pr => { if (MASTERY[pr.name] && pr.description && !masteryDesc[pr.name]) masteryDesc[pr.name] = htmlToText(pr.description); }));
@@ -1323,15 +1357,15 @@ const DDBParse = (() => {
         const subs = optionsFor(d.options?.class, df.id).map(o => ({ id: o.definition.id, name: o.definition.name, text: summary(o.definition, c.level), desc: cleanHtml(resolve(o.definition.description, c.level)) }));
         const text = summary(df, c.level);
         if (/^Core .* Traits$/.test(df.name) || (!text && !subs.length && /Subclass$/.test(df.name))) return;
-        const ref = /^(Hit Points|Proficiencies|Equipment|Ability Score Improvement)$/.test(df.name);
+        const ref = /^(Hit Points|Proficiencies|Equipment|Ability Score Improvement)$/.test(df.name) || (!text && !subs.length);
         classFeatures.push({ id: df.id, name: df.name, text, ref, desc: cleanHtml(resolve(df.description, c.level)), subs, tag: classes.length > 1 ? c.definition.name + ' ' + df.requiredLevel : 'Lvl ' + df.requiredLevel });
       });
     });
     if (known.size) {
-      const subs = [...known].map(([mname, ws]) => ({ name: `${mname} (${[...ws].filter(Boolean).join(', ')})`.replace(' ()', ''), text: masteryDesc[mname] || MASTERY[mname], desc: `<p>${esc(masteryDesc[mname] || MASTERY[mname])}</p>` }));
+      const subs = [...known].map(([mname, ws]) => ({ name: `${mname} (${[...ws].filter(Boolean).join(', ')})`.replace(' ()', ''), text: brief(masteryDesc[mname] || MASTERY[mname]), desc: `<p>${esc(masteryDesc[mname] || MASTERY[mname])}</p>` }));
       const wm = classFeatures.find(f => /Weapon Mastery/i.test(f.name));
-      if (wm) { wm.subs = [...(wm.subs || []), ...subs]; wm.text = 'You can use the mastery properties of these weapons:'; }
-      else classFeatures.push({ name: 'Weapon Mastery', text: 'You can use the mastery properties of these weapons:', desc: '', subs, tag: '' });
+      if (wm) { wm.subs = [...(wm.subs || []), ...subs]; wm.text = 'Use these masteries:'; }
+      else classFeatures.push({ name: 'Weapon Mastery', text: 'Use these masteries:', desc: '', subs, tag: '' });
     }
     const speciesTraits = [];
     (d.race?.racialTraits || []).filter(t => !t.definition.hideInSheet && !/^(Ability Score Increases?|Languages|Creature Type|Size|Speed)$/.test(t.definition.name)).forEach(t => {
@@ -1341,10 +1375,13 @@ const DDBParse = (() => {
     const feats = [];
     (d.feats || []).filter(f => !(f.definition.categories || []).some(c => /DISGUISE/.test(c.tagName))).forEach(f => {
       const subs = optionsFor(d.options?.feat, f.definition.id).map(o => ({ id: o.definition.id, name: o.definition.name, text: summary(o.definition), desc: cleanHtml(o.definition.description) }));
-      feats.push({ id: f.definition.id, name: f.definition.name, text: summary(f.definition), desc: cleanHtml(resolve(f.definition.description)), subs });
+      if (/Ability Score Improvements$/.test(f.definition.name)) subs.forEach(x => { if (/\(\+/.test(x.name)) x.text = ''; });
+      // ability score increases are already in the scores, so they only appear on the reference pages
+      const ref = /Ability Score Improvements?$/.test(f.definition.name);
+      feats.push({ id: f.definition.id, name: f.definition.name.replace(/ Ability Score Improvements$/, ' ASI'), ref, text: summary(f.definition), desc: cleanHtml(resolve(f.definition.description)), subs });
     });
     const bg = d.background?.definition;
-    if (bg?.featureName && !feats.some(f => f.name === bg.featureName)) feats.push({ name: bg.featureName, text: (s => s.length > 220 ? s.slice(0, s.lastIndexOf(' ', 220)) + '…' : s)(htmlToText(bg.featureDescription)), desc: cleanHtml(bg.featureDescription), subs: [], tag: 'Background' });
+    if (bg?.featureName && !feats.some(f => f.name === bg.featureName)) feats.push({ name: bg.featureName, text: summary({ description: bg.featureDescription }), desc: cleanHtml(bg.featureDescription), subs: [], tag: 'Background' });
 
     // ---- equipment
     const contName = {}; inv.forEach(i => { if (i.definition.isContainer) contName[i.id] = i.definition.name; });
