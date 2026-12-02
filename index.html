@@ -1011,8 +1011,45 @@ const DDBParse = (() => {
         s = resolve(htmlToText(def.description), lvl);
         if (s.length > 240) { const cut = s.slice(0, 240); const dot = cut.lastIndexOf('. '); s = (dot > 80 ? cut.slice(0, dot + 1) : cut.replace(/\s\S*$/, '') + '…'); s = s.replace(/([.!?])\s+(?:[A-Z][\w'’-]*\s?){1,3}\.$/, '$1'); }  // drop a sub-heading ("Cantrips.") caught at the cut
       }
-      return s;
+      return brief(s);
     };
+    // ---- shorten a summary for the page-1 boxes: the full text is on the reference pages, so page 1 only needs a reminder
+    const ABBR = { Strength: 'STR', Dexterity: 'DEX', Constitution: 'CON', Intelligence: 'INT', Wisdom: 'WIS', Charisma: 'CHA' };
+    const BRIEF = [
+      // D&D Beyond app instructions
+      [/[^.]*\b(?:click(?:ing)?|drop[- ]?down|toggle|deselect|D&D Beyond|character sheet)\b[^.]*\.?/gi, ''],
+      // common rules phrases
+      [/\b(?:while )?you(?: are|’re|'re)? (?:not wearing|wearing no|aren[’']t wearing) (?:any )?armor (?:and|or) (?:not )?(?:using|wielding) a [Ss]hield\b/g, 'no armor/shield'],
+      [/\bwhile not wearing armor and not using a shield\b/gi, 'no armor/shield'],
+      [/\ba number of times equal to your Proficiency Bonus\b/g, 'PB times'],
+      [/\b(?:Once|one time) per (Long|Short) Rest\b/g, (_, r) => '1/' + r[0] + 'R'],
+      [/\b(\d+) times per (Long|Short) Rest\b/g, (_, n, r) => n + '/' + r[0] + 'R'],
+      [/\bShort or Long Rest\b/g, 'SR or LR'], [/\bLong Rest\b/g, 'LR'], [/\bShort Rest\b/g, 'SR'],
+      [/(^|[.:] )As a Bonus Action,? (?:you (?:can )?)?/g, (_, p) => p + 'BA: '], [/ as a Bonus Action,? you can /g, ', BA: '], [/\bBonus Action\b/gi, 'BA'],
+      [/(^|[.:] )As a Reaction,? (?:you (?:can )?)?/g, (_, p) => p + 'Reaction: '],
+      [/(^|[.:] )As a Magic action,? (?:you (?:can )?)?/g, (_, p) => p + 'Magic action: '],
+      [/\bincrease one (?:score|of these scores) by 2 and (?:a different|another) (?:one|score) by 1,? or increase (?:three scores|all three) by 1\b/gi, '+2/+1 or +1/+1/+1'],
+      [/\bThe \w+ Background allows you to choose between ([^.]+)\. /g, '$1: '], [/\.? ?None of these increases can raise a score above 20\./g, ' (max 20).'],
+      [/\bIncrease one (?:of these scores|score) by 2 and a different (?:one|score) by 1\b/g, '+2 to one, +1 to another'],
+      [/(?:You can )?[Uu]se this (?:benefit|feature|trait) only once per turn/g, '1/turn'],
+      [/\bany ability check you make to\b/g, 'ability checks to'], [/\bwhen determining your carrying capacity/g, 'for carrying capacity'],
+      [/\byour AC equals\b/g, 'AC ='], [/ in place of the normal damage/g, ''],
+      [/\bProficiency Bonus\b/g, 'PB'], [/\bArmor Class\b/g, 'AC'], [/\b[Tt]emporary [Hh]it [Pp]oints\b/g, 'Temp HP'], [/\b[Hh]it [Pp]oints\b/g, 'HP'],
+      [/\b(Strength|Dexterity|Constitution|Intelligence|Wisdom|Charisma)\b/g, a => ABBR[a]],
+      [/\b(STR|DEX|CON|INT|WIS|CHA) modifier\b/g, '$1'], [/\b[Ss]aving [Tt]hrows?\b/g, m => m[0] + 'ave' + (/s$/.test(m) ? 's' : '')],
+      [/\bDisadvantage\b/g, 'Disadv.'], [/\bAdvantage\b/g, 'Adv.'],
+      [/\b(\d+) (?:feet|foot)\b/g, '$1 ft.'], [/\b(\d+) minutes?\b/g, '$1 min'], [/\b(\d+) hours?\b/g, '$1 hr'],
+      [/\buntil the start of your next turn\b/g, 'until your next turn'], [/\s*\(no action required\)/g, ''],
+      [/ instead of the normal damage(?: of (?:an|your) Unarmed Strike)?/g, ''], [/\bmagically /g, ''], [/\bWhenever you\b/g, 'When you'],
+      // filler at the start of a sentence: "You have Adv. on…" → "Adv. on…", "You can use…" → "Use…"
+      [/(^|[.:] )You (?:have|gain) (Adv\.|Disadv\.|Resistance|Immunity|proficiency)/g, (_, p, w) => p + w[0].toUpperCase() + w.slice(1)],
+      [/(^|[.:] )You can (\w)/g, (_, p, c) => p + c.toUpperCase()], [/(,| and) you (?:can|must) /g, '$1 '], [/\bthe (\w+) condition\b/g, '$1'],
+      [/ \./g, '.'], [/\s{2,}/g, ' ']
+    ];
+    function brief(s) {
+      s = BRIEF.reduce((t, [re, to]) => t.replace(re, to), String(s || '')).trim();
+      return s.replace(/^[a-z]/, c => c.toUpperCase());
+    }
 
     // ---- saves & skills
     const abilities = {};
@@ -1285,7 +1322,8 @@ const DDBParse = (() => {
         const subs = optionsFor(d.options?.class, df.id).map(o => ({ id: o.definition.id, name: o.definition.name, text: summary(o.definition, c.level), desc: cleanHtml(resolve(o.definition.description, c.level)) }));
         const text = summary(df, c.level);
         if (/^Core .* Traits$/.test(df.name) || (!text && !subs.length && /Subclass$/.test(df.name))) return;
-        classFeatures.push({ id: df.id, name: df.name, text, desc: cleanHtml(resolve(df.description, c.level)), subs, tag: classes.length > 1 ? c.definition.name + ' ' + df.requiredLevel : 'Lvl ' + df.requiredLevel });
+        const ref = /^(Hit Points|Proficiencies|Equipment|Ability Score Improvement)$/.test(df.name);
+        classFeatures.push({ id: df.id, name: df.name, text, ref, desc: cleanHtml(resolve(df.description, c.level)), subs, tag: classes.length > 1 ? c.definition.name + ' ' + df.requiredLevel : 'Lvl ' + df.requiredLevel });
       });
     });
     if (known.size) {
@@ -1305,7 +1343,7 @@ const DDBParse = (() => {
       feats.push({ id: f.definition.id, name: f.definition.name, text: summary(f.definition), desc: cleanHtml(resolve(f.definition.description)), subs });
     });
     const bg = d.background?.definition;
-    if (bg?.featureName) feats.push({ name: bg.featureName, text: (s => s.length > 220 ? s.slice(0, s.lastIndexOf(' ', 220)) + '…' : s)(htmlToText(bg.featureDescription)), desc: cleanHtml(bg.featureDescription), subs: [], tag: 'Background' });
+    if (bg?.featureName && !feats.some(f => f.name === bg.featureName)) feats.push({ name: bg.featureName, text: (s => s.length > 220 ? s.slice(0, s.lastIndexOf(' ', 220)) + '…' : s)(htmlToText(bg.featureDescription)), desc: cleanHtml(bg.featureDescription), subs: [], tag: 'Background' });
 
     // ---- equipment
     const contName = {}; inv.forEach(i => { if (i.definition.isContainer) contName[i.id] = i.definition.name; });
@@ -1321,7 +1359,7 @@ const DDBParse = (() => {
         (f.subs || []).forEach(s => { if (s.id === a.componentId) target = target || s; });
       }
       if (target && !target.uses) target.uses = uses;
-      else if (!target) homes[k].push({ id: a.id, name: a.name, text: resolve(htmlToText(a.snippet || a.description)).slice(0, 200), desc: cleanHtml(a.description || ''), subs: [], uses });
+      else if (!target) homes[k].push({ id: a.id, name: a.name, text: brief(resolve(htmlToText(a.snippet || a.description))).slice(0, 200), desc: cleanHtml(a.description || ''), subs: [], uses });
     });
     const tally = (arr, i) => { const e = arr.find(x => x.n === i.definition.name && !x.u); const lu = i.limitedUse; const u = usesOf(lu) > 0 ? { n: usesOf(lu), reset: resetOf(lu) || '', used: lu.numberUsed || 0 } : null; if (e && !u) e.q += i.quantity || 1; else arr.push({ n: i.definition.name, q: i.quantity || 1, u }); };
     inv.forEach(i => {
@@ -1666,7 +1704,7 @@ const SheetFrames = (() => {
 
   // ---------- model prep ----------
   const chip = u => u && u.n > 0 ? ' ' + P.usesChip(u) : '';
-  const featHtml = list => (list || []).map(f => `<p><strong>${esc(f.name)}.</strong>${chip(f.uses)} ${esc(f.text)}</p>` + (f.subs || []).map(s => `<p>• <strong><em>${esc(s.name)}.</em></strong>${chip(s.uses)} ${esc(s.text)}</p>`).join('')).join('');
+  const featHtml = list => (list || []).filter(f => !f.ref).map(f => `<p><strong>${esc(f.name)}.</strong>${chip(f.uses)} ${esc(f.text)}</p>` + (f.subs || []).map(s => `<p>• <strong><em>${esc(s.name)}.</em></strong>${chip(s.uses)} ${esc(s.text)}</p>`).join('')).join('');
   // draw the stars inside every use-tracker chip from its data attributes
   function paintChips(root) {
     root.querySelectorAll('span.uses').forEach(c => {
